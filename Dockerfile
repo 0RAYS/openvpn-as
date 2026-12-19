@@ -1,4 +1,9 @@
 ARG BASE_IMAGE=openvpn/openvpn-as:latest
 FROM ${BASE_IMAGE}
 
-COPY pyovpn-2.0-py3.12.egg /usr/local/openvpn_as/lib/python/pyovpn-2.0-py3.12.egg
+# Patch the pyovpn egg that is bundled in the base image at build time.
+# This is Python-version agnostic: the upstream image's egg filename changes
+# with its Python version (currently pyovpn-2.0-py3.14.egg).
+COPY patch_pyovpn.py /tmp/patch_pyovpn.py
+RUN python3 /tmp/patch_pyovpn.py \
+ && rm -f /tmp/patch_pyovpn.py
