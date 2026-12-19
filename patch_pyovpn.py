@@ -5,16 +5,18 @@ This runs at image build time against whatever pyovpn egg the upstream image
 ships, so it keeps working when the base image switches Python versions (the
 egg filename is versioned, e.g. pyovpn-2.0-py3.14.egg).
 
-The limit is enforced in two independent places:
+The limit is enforced in three places:
 
-* ``pyovpn.lic.uprop.UsageProperties.figure()`` reports the license limit
-  (2 concurrent connections when unlicensed).
+* ``pyovpn.lic.uprop.UsageProperties.figure()`` reports the license limits
+  (``concurrent_connections`` and ``client_certificates``).
+* ``pyovpn.lic.licstore.LicenseReaderBase.ok()`` is the central quota gate
+  used by both the license and the subscription paths.
 * ``pyovpn.subscription.state.SubscriptionTracking.getCurrentCCLimit()``
   reports the subscription limit.  The official Docker image bundles a
   "Docker zero connections" subscription with ``cc_limit == 0``, which takes
   precedence over the license check, so patching uprop alone is not enough.
 
-Both modules are shadowed by small wrappers that report an effectively
+All three modules are shadowed by small wrappers that report an effectively
 unlimited value instead, so the only remaining limit is OpenVPN's own
 ``max-clients`` option, generated from ``vpn.server.max_clients``.
 """
@@ -44,6 +46,7 @@ def _figure(self, licdict):
     if ret is None:
         ret = {}
     ret["concurrent_connections"] = _UNLIMITED
+    ret["client_certificates"] = _UNLIMITED
     return ret
 
 
@@ -72,9 +75,29 @@ for _name in dir(state_orig):
         globals()[_name] = getattr(state_orig, _name)
 '''
 
+LICSTORE_WRAPPER = '''\
+from pyovpn.lic import licstore_orig
+
+# Central quota gate.  Always report the requested usage as within limits.
+# This also covers properties that are not present in the usage-properties
+# dict (for example client_certificates with licenses that set it to 0).
+
+
+def _ok(self, propname, value):
+    return (True, None)
+
+
+licstore_orig.LicenseReaderBase.ok = _ok
+
+for _name in dir(licstore_orig):
+    if not _name.startswith("__"):
+        globals()[_name] = getattr(licstore_orig, _name)
+'''
+
 # (module path inside the package, wrapper source)
 PATCHES = [
     ("pyovpn/lic/uprop", UPROP_WRAPPER),
+    ("pyovpn/lic/licstore", LICSTORE_WRAPPER),
     ("pyovpn/subscription/state", STATE_WRAPPER),
 ]
 
